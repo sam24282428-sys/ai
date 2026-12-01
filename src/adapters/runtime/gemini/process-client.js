@@ -7,6 +7,9 @@ const GEMINI_FALLBACK_CHAIN = [
   { model: "gemini-4-hydrogen-low", effort: "low" },
 ];
 
+const DEFAULT_USER_STALL_TIMEOUT_MS = 90_000;
+const DEFAULT_SYSTEM_STALL_TIMEOUT_MS = 60_000;
+
 class GeminiProcessClient {
   constructor({
     command = "agy",
@@ -17,6 +20,8 @@ class GeminiProcessClient {
     extraArgs = [],
     ipcServer = null,
     workspaceRoot = "",
+    userStallTimeoutMs = DEFAULT_USER_STALL_TIMEOUT_MS,
+    systemStallTimeoutMs = DEFAULT_SYSTEM_STALL_TIMEOUT_MS,
   }) {
     const resolved = resolveGeminiModelAndEffort(model, effort);
     this.command = command;
@@ -27,6 +32,8 @@ class GeminiProcessClient {
     this.extraArgs = Array.isArray(extraArgs) ? extraArgs : [];
     this.ipcServer = ipcServer;
     this.workspaceRoot = workspaceRoot;
+    this.userStallTimeoutMs = userStallTimeoutMs;
+    this.systemStallTimeoutMs = systemStallTimeoutMs;
     this.child = null;
     this.stdin = null;
     this.stdoutBuffer = "";
@@ -41,6 +48,8 @@ class GeminiProcessClient {
     this.suppressNextCloseEvent = false;
     this.accumulatedResponse = "";
     this.idleSettleTimer = null;
+    this.stallTimer = null;
+    this.isSystemTurn = false;
     this.lastUserText = "";
     this.currentFallbackAttempt = 0;
     this.isRetryingFallback = false;
@@ -117,6 +126,8 @@ class GeminiProcessClient {
 
     this.child.on("close", (code) => {
       this.alive = false;
+      this.clearIdleSettle();
+      this.clearStallWatchdog();
       this.rejectSessionWaiters(new Error(`Gemini CLI exited before session was established (code=${code ?? "unknown"})`));
       const hadPendingTurn = Boolean(this.pendingTurnId);
       const failedTurnId = this.pendingTurnId || `turn-${Date.now()}`;
@@ -178,6 +189,9 @@ class GeminiProcessClient {
         this.activeThreadId = convId;
         this.resolveSessionWaiters(convId);
       }
+      if (this.pendingTurnId) {
+        this.armStallWatchdog();
+      }
       if (step.step_type === "agent_response" && typeof step.text_delta === "string") {
         this.accumulatedResponse += step.text_delta;
         this.scheduleIdleSettle();
@@ -187,6 +201,7 @@ class GeminiProcessClient {
 
     if (eventType === "result") {
       this.clearIdleSettle();
+      this.clearStallWatchdog();
       if (!this.pendingTurnId) {
         return;
       }
@@ -305,6 +320,7 @@ class GeminiProcessClient {
       });
       if (this.stdin && this.alive) {
         this.stdin.write(payload + "\n");
+        this.armStallWatchdog();
       }
     } catch (err) {
       const sessionId = this.getEffectiveSessionId();
@@ -323,7 +339,7 @@ class GeminiProcessClient {
     }
   }
 
-  sendUserMessage(input, { threadId = "" } = {}) {
+  sendUserMessage(input, { threadId = "", isSystemTurn = false } = {}) {
     if (!this.stdin || !this.alive) {
       throw new Error("Gemini client process is not running.");
     }
@@ -333,10 +349,12 @@ class GeminiProcessClient {
 
     const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     this.clearIdleSettle();
+    this.clearStallWatchdog();
     this.pendingTurnId = turnId;
     this.turnStartedEmitted = false;
     this.accumulatedResponse = "";
     this.lastUserText = text;
+    this.isSystemTurn = Boolean(isSystemTurn);
     this.currentFallbackAttempt = 0;
     if (normalizeSessionId(requestedThreadId)) {
       this.activeThreadId = normalizeSessionId(requestedThreadId);
@@ -350,6 +368,7 @@ class GeminiProcessClient {
     });
 
     this.stdin.write(payload + "\n");
+    this.armStallWatchdog();
 
     const effectiveSessionId = this.getEffectiveSessionId();
     if (effectiveSessionId) {
@@ -381,6 +400,7 @@ class GeminiProcessClient {
     }
     this.idleSettleTimer = setTimeout(() => {
       this.idleSettleTimer = null;
+      this.clearStallWatchdog();
       if (!this.pendingTurnId) {
         return;
       }
@@ -415,6 +435,69 @@ class GeminiProcessClient {
     }
   }
 
+  armStallWatchdog() {
+    this.clearStallWatchdog();
+    if (!this.pendingTurnId) {
+      return;
+    }
+    const timeoutMs = this.isSystemTurn ? this.systemStallTimeoutMs : this.userStallTimeoutMs;
+    const watchedTurnId = this.pendingTurnId;
+    this.stallTimer = setTimeout(() => {
+      this.stallTimer = null;
+      if (!this.pendingTurnId || this.pendingTurnId !== watchedTurnId || this.isRetryingFallback) {
+        return;
+      }
+      this.clearIdleSettle();
+      console.warn(
+        `[gemini watchdog] turn stalled after ${timeoutMs}ms (system=${this.isSystemTurn}, model=${this.model})`
+      );
+      if (!this.isSystemTurn && this.lastUserText && this.currentFallbackAttempt < GEMINI_FALLBACK_CHAIN.length) {
+        void this.retryWithFallbackModel(`turn stalled after ${timeoutMs}ms`);
+        return;
+      }
+      this.terminateHungChild();
+      const sessionId = this.getEffectiveSessionId();
+      this.pendingTurnId = "";
+      this.turnStartedEmitted = false;
+      this.accumulatedResponse = "";
+      this.currentFallbackAttempt = 0;
+      this.emit({
+        type: "turn.failed",
+        sessionId,
+        turnId: watchedTurnId,
+        error: `Gemini turn timed out after ${timeoutMs}ms`,
+      });
+    }, timeoutMs);
+  }
+
+  clearStallWatchdog() {
+    if (this.stallTimer) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
+  }
+
+  terminateHungChild() {
+    this.suppressNextCloseEvent = true;
+    if (this.stdin) {
+      try {
+        this.stdin.end();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.child) {
+      try {
+        this.child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+    this.child = null;
+    this.stdin = null;
+    this.alive = false;
+  }
+
   waitForSessionId({ timeoutMs = 20_000 } = {}) {
     if (isValidSessionId(this.sessionId)) {
       return Promise.resolve(this.sessionId);
@@ -444,6 +527,8 @@ class GeminiProcessClient {
   }
 
   cancelTurn() {
+    this.clearIdleSettle();
+    this.clearStallWatchdog();
     if (!this.child || !this.alive) {
       return;
     }
@@ -457,6 +542,7 @@ class GeminiProcessClient {
 
   close() {
     this.clearIdleSettle();
+    this.clearStallWatchdog();
     this.pendingTurnId = "";
     this.accumulatedResponse = "";
     this.rejectSessionWaiters(new Error("Gemini client process was closed."));

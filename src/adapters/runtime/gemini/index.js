@@ -369,7 +369,10 @@ function createGeminiRuntimeAdapter(config) {
         ? buildOpeningTurnText(config, text)
         : text;
 
-      const { turnId } = client.sendUserMessage(turnText, { threadId: existingThreadId });
+      const { turnId } = client.sendUserMessage(turnText, {
+        threadId: existingThreadId,
+        isSystemTurn: metadata?.provider === "system",
+      });
       let returnedThreadId = existingThreadId || client.getEffectiveSessionId();
       if (!isValidUuid(returnedThreadId)) {
         returnedThreadId = await client.waitForSessionId({ timeoutMs: GEMINI_INIT_SESSION_TIMEOUT_MS });

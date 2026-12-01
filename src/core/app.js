@@ -458,6 +458,7 @@ class CyberbossApp {
         attachments: runtimeTurn.attachments,
         model,
         metadata: {
+          provider: prepared.provider,
           workspaceId: prepared.workspaceId,
           accountId: prepared.accountId,
           senderId: prepared.senderId,
