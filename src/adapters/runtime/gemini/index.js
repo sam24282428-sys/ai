@@ -58,9 +58,9 @@ const GEMINI_MODELS = [
     ],
   },
   {
-    id: "gemini-4-argon-low",
-    model: "gemini-4-argon-low",
-    displayName: "Gemini 4 Argon (Low)",
+    id: "gemini-4-carbon-low",
+    model: "gemini-4-carbon-low",
+    displayName: "Gemini 4 Carbon (Low)",
     isDefault: false,
     defaultReasoningEffort: "low",
     supportedReasoningEfforts: [

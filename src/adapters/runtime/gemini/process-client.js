@@ -3,7 +3,7 @@ const { spawn } = require("child_process");
 const GEMINI_FALLBACK_CHAIN = [
   { model: "gemini-4-hydrogen-medium", effort: "medium" },
   { model: "gemini-4-neon-low", effort: "low" },
-  { model: "gemini-4-argon-low", effort: "low" },
+  { model: "gemini-4-carbon-low", effort: "low" },
   { model: "gemini-4-hydrogen-low", effort: "low" },
 ];
 
@@ -591,7 +591,7 @@ function buildGeminiArgs({ resumeSessionId, model, effort, extraArgs }) {
   if (resolved.model) {
     args.push("--model", resolved.model);
   }
-  if (resolved.effort) {
+  if (resolved.effort && !/-(low|medium|high|xhigh)$/i.test(resolved.model || "")) {
     args.push("--effort", resolved.effort);
   }
   if (isValidSessionId(resumeSessionId)) {
@@ -639,7 +639,13 @@ function resolveGeminiModelAndEffort(model, effort) {
   }
   if (raw === "argon" || raw === "gemini-4-argon") {
     return {
-      model: `gemini-4-argon-${effectiveEffort}`,
+      model: `gemini-4-carbon-${effectiveEffort}`,
+      effort: effectiveEffort,
+    };
+  }
+  if (raw === "carbon" || raw === "gemini-4-carbon") {
+    return {
+      model: `gemini-4-carbon-${effectiveEffort}`,
       effort: effectiveEffort,
     };
   }
