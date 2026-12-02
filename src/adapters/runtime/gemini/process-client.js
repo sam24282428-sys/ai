@@ -2,9 +2,9 @@ const { spawn } = require("child_process");
 
 const GEMINI_FALLBACK_CHAIN = [
   { model: "gemini-4-hydrogen-medium", effort: "medium" },
+  { model: "gemini-4-hydrogen-low", effort: "low" },
   { model: "gemini-4-neon-low", effort: "low" },
   { model: "gemini-4-carbon-low", effort: "low" },
-  { model: "gemini-4-hydrogen-low", effort: "low" },
 ];
 
 const DEFAULT_USER_STALL_TIMEOUT_MS = 90_000;
