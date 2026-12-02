@@ -612,10 +612,16 @@ function resolveGeminiModelFlag(model, effort) {
 }
 
 function resolveGeminiModelAndEffort(model, effort) {
-  const raw = String(model || "gemini-4-hydrogen-medium").trim().toLowerCase();
+  let raw = String(model || "gemini-4-hydrogen-medium").trim().toLowerCase();
   const explicitEffort = ["low", "medium", "high", "xhigh"].includes(String(effort || "").trim().toLowerCase())
     ? String(effort).trim().toLowerCase()
     : "";
+  if (raw === "argon" || raw.startsWith("gemini-4-argon")) {
+    raw = raw.replace(/^gemini-4-argon/, "gemini-4-hydrogen");
+    if (raw === "argon") {
+      raw = "gemini-4-hydrogen";
+    }
+  }
   const suffixMatch = raw.match(/-(low|medium|high|xhigh)$/);
   if (suffixMatch) {
     const modelEffort = suffixMatch[1];
