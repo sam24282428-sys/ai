@@ -53,6 +53,7 @@ class GeminiProcessClient {
     this.lastUserText = "";
     this.currentFallbackAttempt = 0;
     this.isRetryingFallback = false;
+    this.hasRetriedFreshConversation = false;
   }
 
   onMessage(listener) {
@@ -121,6 +122,9 @@ class GeminiProcessClient {
       const text = String(chunk).trim();
       if (text) {
         console.error(`[gemini stderr] ${text.slice(0, 300)}`);
+        if (/trajectory not found/i.test(text) && this.pendingTurnId && this.lastUserText && !this.hasRetriedFreshConversation && !this.isRetryingFallback) {
+          void this.retryWithFreshConversation(text);
+        }
       }
     });
 
@@ -250,6 +254,10 @@ class GeminiProcessClient {
 
       if (String(result.status || "").toUpperCase() === "ERROR") {
         const errorText = String(result.error || "");
+        if (/trajectory not found/i.test(errorText) && this.lastUserText && !this.hasRetriedFreshConversation) {
+          void this.retryWithFreshConversation(errorText);
+          return;
+        }
         if (isCapacityOrTransientError(errorText) && this.lastUserText && this.currentFallbackAttempt < GEMINI_FALLBACK_CHAIN.length) {
           void this.retryWithFallbackModel(errorText);
           return;
@@ -275,6 +283,51 @@ class GeminiProcessClient {
         turnId,
         text: finalText,
       }, parsed);
+    }
+  }
+
+  async retryWithFreshConversation(reason = "") {
+    if (this.isRetryingFallback || this.hasRetriedFreshConversation) {
+      return;
+    }
+    this.isRetryingFallback = true;
+    this.hasRetriedFreshConversation = true;
+    this.clearIdleSettle();
+    this.clearStallWatchdog();
+    try {
+      console.warn(
+        `[gemini recovery] missing/expired trajectory (${String(reason).slice(0, 120)}); starting fresh conversation on model=${this.model}`
+      );
+      this.sessionId = "";
+      this.resumeSessionId = "";
+      this.activeThreadId = "";
+      this.accumulatedResponse = "";
+      this.terminateHungChild();
+
+      await this.connect("");
+      const payload = JSON.stringify({
+        event: "user",
+        message: {
+          content: this.lastUserText,
+        },
+      });
+      if (this.stdin && this.alive) {
+        this.stdin.write(payload + "\n");
+        this.armStallWatchdog();
+      }
+    } catch (err) {
+      const sessionId = this.getEffectiveSessionId();
+      const turnId = this.pendingTurnId || `turn-${Date.now()}`;
+      this.pendingTurnId = "";
+      this.turnStartedEmitted = false;
+      this.emit({
+        type: "turn.failed",
+        sessionId,
+        turnId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      this.isRetryingFallback = false;
     }
   }
 
@@ -356,6 +409,7 @@ class GeminiProcessClient {
     this.lastUserText = text;
     this.isSystemTurn = Boolean(isSystemTurn);
     this.currentFallbackAttempt = 0;
+    this.hasRetriedFreshConversation = false;
     if (normalizeSessionId(requestedThreadId)) {
       this.activeThreadId = normalizeSessionId(requestedThreadId);
     }
