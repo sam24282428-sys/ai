@@ -81,6 +81,30 @@ const GEMINI_MODELS = [
       { reasoningEffort: "high", description: "高思考" },
     ],
   },
+  {
+    id: "claude-sonnet-5-5-medium",
+    model: "claude-sonnet-5-5-medium",
+    displayName: "Claude Sonnet 5.5 (Medium)",
+    isDefault: false,
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "低思考" },
+      { reasoningEffort: "medium", description: "中等思考" },
+      { reasoningEffort: "high", description: "高思考" },
+    ],
+  },
+  {
+    id: "claude-sonnet-5-5-low",
+    model: "claude-sonnet-5-5-low",
+    displayName: "Claude Sonnet 5.5 (Low)",
+    isDefault: false,
+    defaultReasoningEffort: "low",
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "低思考" },
+      { reasoningEffort: "medium", description: "中等思考" },
+      { reasoningEffort: "high", description: "高思考" },
+    ],
+  },
 ];
 
 function createGeminiRuntimeAdapter(config) {

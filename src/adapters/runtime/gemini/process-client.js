@@ -4,6 +4,8 @@ const GEMINI_FALLBACK_CHAIN = [
   { model: "gemini-4-hydrogen-medium", effort: "medium" },
   { model: "gemini-4-hydrogen-low", effort: "low" },
   { model: "gemini-4-neon-low", effort: "low" },
+  { model: "claude-sonnet-5-5-medium", effort: "medium" },
+  { model: "claude-sonnet-5-5-low", effort: "low" },
   { model: "gemini-4-carbon-low", effort: "low" },
 ];
 
