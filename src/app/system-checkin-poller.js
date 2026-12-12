@@ -9,6 +9,8 @@ const { createMemoryInjector } = require("../services/memory-injector");
 const { createPresenceService } = require("../services/presence-service");
 
 const INTERNAL_CHECKIN_TRIGGER_TEMPLATE = "%USER% comes to mind again.";
+const DEFAULT_QUIET_START_HOUR = 23;
+const DEFAULT_QUIET_END_HOUR = 8;
 
 async function runSystemCheckinPoller(config) {
   const account = resolveSelectedAccount(config);
@@ -32,6 +34,14 @@ async function runSystemCheckinPoller(config) {
     await sleep(delayMs);
 
     const maintenance = await presenceService.runMaintenanceTick().catch(() => ({ newspaperToShare: null }));
+
+    const quietHours = resolveQuietHoursConfig();
+    if (isWithinQuietHours(new Date(), quietHours)) {
+      console.log(
+        `[cyberboss] checkin skipped: quiet hours (${String(quietHours.startHour).padStart(2, "0")}:00-${String(quietHours.endHour).padStart(2, "0")}:00 Asia/Shanghai)`
+      );
+      continue;
+    }
 
     if (queue.hasPendingForAccount(account.accountId)) {
       console.log("[cyberboss] checkin skipped: pending system message still in queue");
@@ -105,6 +115,41 @@ function formatLocalTime(value) {
     second: "2-digit",
     hour12: false,
   }).format(date).replace(/\//g, "-");
+}
+
+function resolveQuietHoursConfig(env = process.env) {
+  const startHour = parseHourEnv(env?.CYBERBOSS_CHECKIN_QUIET_START_HOUR, DEFAULT_QUIET_START_HOUR);
+  const endHour = parseHourEnv(env?.CYBERBOSS_CHECKIN_QUIET_END_HOUR, DEFAULT_QUIET_END_HOUR);
+  return { startHour, endHour };
+}
+
+function parseHourEnv(rawValue, fallback) {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === "") {
+    return fallback;
+  }
+  const parsed = Number.parseInt(String(rawValue).trim(), 10);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 23 ? parsed : fallback;
+}
+
+function getShanghaiHour(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const hourPart = parts.find((part) => part.type === "hour")?.value || "0";
+  return Number.parseInt(hourPart, 10) % 24;
+}
+
+function isWithinQuietHours(date, { startHour, endHour }) {
+  if (startHour === endHour) {
+    return false;
+  }
+  const hour = getShanghaiHour(date);
+  if (startHour > endHour) {
+    return hour >= startHour || hour < endHour;
+  }
+  return hour >= startHour && hour < endHour;
 }
 
 function formatRangeMinutes(range) {
