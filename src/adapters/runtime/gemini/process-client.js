@@ -56,6 +56,7 @@ class GeminiProcessClient {
     this.currentFallbackAttempt = 0;
     this.isRetryingFallback = false;
     this.hasRetriedFreshConversation = false;
+    this.lastStderr = "";
   }
 
   onMessage(listener) {
@@ -106,6 +107,7 @@ class GeminiProcessClient {
     this.alive = true;
     this.suppressNextCloseEvent = false;
     this.accumulatedResponse = "";
+    this.lastStderr = "";
 
     this.child.stdout.on("data", (chunk) => {
       this.stdoutBuffer += String(chunk);
@@ -123,6 +125,7 @@ class GeminiProcessClient {
     this.child.stderr.on("data", (chunk) => {
       const text = String(chunk).trim();
       if (text) {
+        this.lastStderr = `${this.lastStderr}\n${text}`.slice(-2000).trim();
         console.error(`[gemini stderr] ${text.slice(0, 300)}`);
         if (/trajectory not found/i.test(text) && this.pendingTurnId && this.lastUserText && !this.hasRetriedFreshConversation && !this.isRetryingFallback) {
           void this.retryWithFreshConversation(text);
@@ -137,11 +140,28 @@ class GeminiProcessClient {
       this.rejectSessionWaiters(new Error(`Gemini CLI exited before session was established (code=${code ?? "unknown"})`));
       const hadPendingTurn = Boolean(this.pendingTurnId);
       const failedTurnId = this.pendingTurnId || `turn-${Date.now()}`;
-      this.pendingTurnId = "";
-      this.accumulatedResponse = "";
+      const stderrTail = this.lastStderr;
       const shouldSuppressCloseEvent = this.suppressNextCloseEvent;
       this.suppressNextCloseEvent = false;
-      if (!shouldSuppressCloseEvent && (hadPendingTurn || (code !== 0 && code !== null))) {
+
+      if (!shouldSuppressCloseEvent && hadPendingTurn && code !== 0 && code !== null && !this.isRetryingFallback && this.lastUserText) {
+        if (/trajectory not found/i.test(stderrTail) && !this.hasRetriedFreshConversation) {
+          this.pendingTurnId = failedTurnId;
+          this.accumulatedResponse = "";
+          void this.retryWithFreshConversation(stderrTail);
+          return;
+        }
+        if (!this.isSystemTurn && this.currentFallbackAttempt < GEMINI_FALLBACK_CHAIN.length) {
+          this.pendingTurnId = failedTurnId;
+          this.accumulatedResponse = "";
+          void this.retryWithFallbackModel(stderrTail || `Gemini client exited with code ${code}`);
+          return;
+        }
+      }
+
+      this.pendingTurnId = "";
+      this.accumulatedResponse = "";
+      if (!shouldSuppressCloseEvent && hadPendingTurn) {
         this.emit({
           type: "turn.failed",
           sessionId: this.getEffectiveSessionId(),
@@ -746,6 +766,7 @@ function normalizeSessionId(value) {
 
 module.exports = {
   GeminiProcessClient,
+  GEMINI_FALLBACK_CHAIN,
   resolveGeminiModelFlag,
   resolveGeminiModelAndEffort,
 };
